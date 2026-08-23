@@ -1,0 +1,6 @@
+LLVM Embedded Toolchain for Arm 19.1.5
+
+Sources:
+* LLVM Embedded Toolchain for Arm: https://github.com/ARM-software/LLVM-embedded-toolchain-for-Arm (commit e6c3ec6fbb2de56d917db566d45c0b47165a7d8f)
+* LLVM: https://github.com/llvm/llvm-project.git (commit ab4b5a2db582958af1ee308a790cfdb42bd24720)
+* Picolibc: https://github.com/picolibc/picolibc.git (commit e434fa1f41a83a888d6498922ab7f140011933d1)

@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AutoBed — Nurse Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.3.4/mqtt.min.js"></script>
+<style>
+  :root {
+    --green: #2e7d32; --green-bg: #e8f5e9;
+    --yellow: #f9a825; --yellow-bg: #fff8e1;
+    --red: #c62828; --red-bg: #fdecea;
+    --gray: #94a3b8;
+    --bg: #0f172a; --panel: #1e293b; --panel2: #253449;
+    --ink: #f1f5f9; --sub: #94a3b8; --border: #334155;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, "Segoe UI", "Noto Sans Thai", sans-serif;
+    background: var(--bg); color: var(--ink); padding: 20px;
+  }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
+  header h1 { font-size: 20px; margin: 0; }
+  header .sub { color: var(--sub); font-size: 13px; }
+  .conn { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--gray); }
+  .dot.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .dot.bad { background: var(--red); }
+
+  .layout { display: grid; grid-template-columns: 1.1fr 1fr; gap: 18px; max-width: 1200px; margin: 0 auto; }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 20px; }
+  .panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--sub); margin: 0 0 16px; }
+
+  /* big alert card */
+  .alertcard {
+    border-radius: 16px; padding: 28px; text-align: center; transition: all .3s;
+    background: var(--panel2); border: 2px solid var(--border);
+  }
+  .alertcard .bedno { font-size: 13px; color: var(--sub); letter-spacing: .1em; text-transform: uppercase; margin-bottom: 6px; }
+  .alertcard .statuslabel { font-size: 34px; font-weight: 800; margin: 4px 0; }
+  .alertcard .statusdesc { font-size: 15px; opacity: .85; }
+  .alertcard.GREEN { background: var(--green-bg); border-color: var(--green); }
+  .alertcard.GREEN .statuslabel, .alertcard.GREEN .bedno, .alertcard.GREEN .statusdesc { color: #1b5e20; }
+  .alertcard.YELLOW { background: var(--yellow-bg); border-color: var(--yellow); }
+  .alertcard.YELLOW .statuslabel, .alertcard.YELLOW .bedno, .alertcard.YELLOW .statusdesc { color: #8d6e00; }
+  .alertcard.RED { background: var(--red-bg); border-color: var(--red); animation: pulse 1s infinite; }
+  .alertcard.RED .statuslabel, .alertcard.RED .bedno, .alertcard.RED .statusdesc { color: #8e0000; }
+  @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(198,40,40,.5);} 50% { box-shadow: 0 0 0 14px rgba(198,40,40,0);} }
+
+  .icon { font-size: 44px; margin-bottom: 6px; }
+
+  /* sensor bars */
+  .sensorrow { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+  .sensorrow label { width: 120px; font-size: 13px; color: var(--sub); }
+  .sensorrow .bar { flex: 1; height: 14px; background: #0b1220; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); }
+  .sensorrow .bar > div { height: 100%; width: 0%; transition: width .2s; border-radius: 8px; }
+  .sensorrow .val { width: 46px; text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
+  .fill-presence { background: linear-gradient(90deg,#8b5cf6,#a78bfa); }
+  .fill-micro { background: linear-gradient(90deg,#06b6d4,#22d3ee); }
+  .fill-macro { background: linear-gradient(90deg,#f97316,#fb923c); }
+  .fill-direction { background: linear-gradient(90deg,#ef4444,#f87171); }
+
+  /* activity log */
+  #log { max-height: 340px; overflow-y: auto; display: flex; flex-direction: column-reverse; gap: 8px; }
+  .logrow { display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 8px 10px; border-radius: 8px; background: var(--panel2); }
+  .logrow .tag { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 20px; }
+  .logrow .tag.GREEN { background: var(--green); color: #fff; }
+  .logrow .tag.YELLOW { background: var(--yellow); color: #1b1b1b; }
+  .logrow .tag.RED { background: var(--red); color: #fff; }
+  .logrow .time { color: var(--sub); margin-left: auto; font-variant-numeric: tabular-nums; }
+
+  .empty { color: var(--sub); font-size: 13px; text-align: center; padding: 20px 0; }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>🏥 AutoBed — Nurse Dashboard</h1>
+    <div class="sub">เฝ้าระวังเตียงผู้ป่วยแบบเรียลไทม์ด้วย Edge AI</div>
+  </div>
+  <div class="conn">
+    <span class="dot" id="connDot"></span>
+    <span id="connText">กำลังเชื่อมต่อ...</span>
+  </div>
+</header>
+
+<div class="layout">
+
+  <div>
+    <div class="alertcard GRAY" id="alertCard">
+      <div class="bedno">เตียง 05</div>
+      <div class="icon" id="statusIcon">🛏️</div>
+      <div class="statuslabel" id="statusLabel">รอข้อมูล...</div>
+      <div class="statusdesc" id="statusDesc">ยังไม่ได้รับข้อมูลจากเซนเซอร์</div>
+      <div class="statusdesc" id="lastUpdate" style="margin-top:10px; font-size:12px; opacity:.6;"></div>
+    </div>
+
+    <div class="panel" style="margin-top:18px;">
+      <h2>ค่าเซนเซอร์ (จำลอง Radar)</h2>
+      <div class="sensorrow"><label>Presence</label><div class="bar"><div class="fill-presence" id="barPresence"></div></div><span class="val" id="valPresence">–</span></div>
+      <div class="sensorrow"><label>Micro-motion</label><div class="bar"><div class="fill-micro" id="barMicro"></div></div><span class="val" id="valMicro">–</span></div>
+      <div class="sensorrow"><label>Macro-motion</label><div class="bar"><div class="fill-macro" id="barMacro"></div></div><span class="val" id="valMacro">–</span></div>
+      <div class="sensorrow"><label>Direction</label><div class="bar"><div class="fill-direction" id="barDirection"></div></div><span class="val" id="valDirection">–</span></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>บันทึกเหตุการณ์ (Activity Log)</h2>
+    <div id="log"><div class="empty">ยังไม่มีเหตุการณ์</div></div>
+  </div>
+
+</div>
+
+<script>
+/* ============================================================
+ * AutoBed — Nurse Dashboard
+ * Subscribe MQTT topic "autobed/bed05/radar_sim" แล้วแสดงผล
+ * ไม่ต้องพึ่ง Bitstream Studio SDK ใดๆ ใช้ mqtt.js ธรรมดา
+ * เชื่อมต่อ broker ของเราเอง (Mosquitto) ที่รันบนคอมพิวเตอร์
+ * ============================================================ */
+
+// TODO: แก้ให้ตรงกับเครื่องที่รัน mosquitto จริง ถ้า dashboard นี้เปิดจาก
+// คนละเครื่องกับที่รัน broker ให้เปลี่ยน 127.0.0.1 เป็น IP ของเครื่องนั้น
+const BROKER_URL = "ws://127.0.0.1:8883";
+const TOPIC = "autobed/bed05/radar_sim";
+
+const $ = (id) => document.getElementById(id);
+
+const STATUS_META = {
+  GREEN:  { icon: "✅", label: "ปลอดภัย",       desc: "ผู้ป่วยนอนพักผ่อนปกติ" },
+  YELLOW: { icon: "⚠️", label: "เฝ้าระวัง",      desc: "ตรวจพบการเคลื่อนไหวมากกว่าปกติ" },
+  RED:    { icon: "🚨", label: "วิกฤต! แจ้งเตือน", desc: "มีความพยายามลุกจากเตียง — ต้องการความช่วยเหลือ" },
+};
+
+let lastStatus = null;
+
+function fmtTime(ts) {
+  const d = new Date(ts);
+  return d.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function updateAlertCard(payload) {
+  const meta = STATUS_META[payload.status] || { icon: "❓", label: payload.status, desc: "" };
+  const card = $("alertCard");
+  card.className = "alertcard " + payload.status;
+  $("statusIcon").textContent = meta.icon;
+  $("statusLabel").textContent = meta.label;
+  $("statusDesc").textContent = meta.desc;
+  $("lastUpdate").textContent = "อัปเดตล่าสุด: " + fmtTime(payload.ts);
+}
+
+function updateSensorBars(payload) {
+  const map = [
+    ["presence", "Presence"], ["micro", "Micro"], ["macro", "Macro"], ["direction", "Direction"],
+  ];
+  map.forEach(([key, cap]) => {
+    const v = payload[key] ?? 0;
+    $("bar" + cap).style.width = (v * 100).toFixed(0) + "%";
+    $("val" + cap).textContent = v.toFixed(2);
+  });
+}
+
+function addLogEntry(payload) {
+  const logEl = $("log");
+  const empty = logEl.querySelector(".empty");
+  if (empty) empty.remove();
+
+  const row = document.createElement("div");
+  row.className = "logrow";
+  const meta = STATUS_META[payload.status] || { label: payload.status };
+  row.innerHTML = `
+    <span class="tag ${payload.status}">${payload.status}</span>
+    <span>เตียง ${payload.bed_id} — ${meta.label}</span>
+    <span class="time">${fmtTime(payload.ts)}</span>
+  `;
+  logEl.appendChild(row);
+
+  // จำกัดไม่ให้ log ยาวเกินไป
+  while (logEl.children.length > 60) logEl.removeChild(logEl.firstChild);
+}
+
+function playAlertIfNeeded(status) {
+  if (status === "RED" && lastStatus !== "RED") {
+    // สร้างเสียง "บี๊บ" ด้วย Web Audio API แทนไฟล์เสียง (ไม่ต้องพึ่งไฟล์ภายนอก)
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [0, 0.2, 0.4].forEach((delay) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "square";
+        osc.frequency.value = 880;
+        gain.gain.value = 0.15;
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(ctx.currentTime + delay);
+        osc.stop(ctx.currentTime + delay + 0.15);
+      });
+    } catch (e) {
+      // เบราว์เซอร์บางตัวบล็อกเสียงจนกว่าจะมี user interaction ก่อน — ข้ามไปเงียบๆ
+    }
+  }
+}
+
+function handleMessage(payload) {
+  updateAlertCard(payload);
+  updateSensorBars(payload);
+
+  // บันทึก log เฉพาะตอนสถานะเปลี่ยน (กันสแปม log ทุก 200ms)
+  if (payload.status !== lastStatus) {
+    addLogEntry(payload);
+    playAlertIfNeeded(payload.status);
+  }
+  lastStatus = payload.status;
+}
+
+// ---------- MQTT connect ----------
+const client = mqtt.connect(BROKER_URL, { reconnectPeriod: 2000, connectTimeout: 8000 });
+
+client.on("connect", () => {
+  $("connDot").className = "dot ok";
+  $("connText").textContent = "เชื่อมต่อสำเร็จ";
+  client.subscribe(TOPIC);
+});
+
+client.on("reconnect", () => {
+  $("connDot").className = "dot";
+  $("connText").textContent = "กำลังเชื่อมต่อใหม่...";
+});
+
+client.on("error", (err) => {
+  $("connDot").className = "dot bad";
+  $("connText").textContent = "เชื่อมต่อไม่สำเร็จ: " + err.message;
+});
+
+client.on("close", () => {
+  $("connDot").className = "dot bad";
+  $("connText").textContent = "การเชื่อมต่อถูกปิด";
+});
+
+client.on("message", (topic, message) => {
+  try {
+    const payload = JSON.parse(message.toString());
+    handleMessage(payload);
+  } catch (e) {
+    console.error("parse payload ไม่สำเร็จ:", e, message.toString());
+  }
+});
+</script>
+</body>
+</html>
